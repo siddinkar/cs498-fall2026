@@ -114,8 +114,21 @@ class DiffusionPolicy(nn.Module):
             and ask the model to predict the sampled noise.
         """
         # ======= INSERT YOUR CODE BELOW =======
-        # TODO(student): implement normalized forward noising and epsilon loss.
-        return sum((parameter.square().sum() for parameter in self.parameters())) * 0.0
+        obs = self.normalizer.normalize_field("obs", batch["obs"])
+        action = self.normalizer.normalize_field("action", batch["action"])
+        batch_size = action.shape[0]
+        global_cond = obs[:, : self.n_obs_steps].reshape(batch_size, -1)
+
+        noise = torch.randn_like(action)
+        timesteps = torch.randint(
+            0,
+            self.noise_scheduler.num_train_timesteps,
+            (batch_size,),
+            device=action.device,
+        )
+        noisy_action = self.noise_scheduler.q_sample(action, timesteps, noise)
+        noise_pred = self.model(noisy_action, timesteps, global_cond)
+        return F.mse_loss(noise_pred, noise)
         # ======= DO NOT MODIFY CODE OUTSIDE THIS BLOCK =======
 
     @torch.no_grad()
@@ -140,12 +153,23 @@ class DiffusionPolicy(nn.Module):
             executable chunk.
         """
         # ======= INSERT YOUR CODE BELOW =======
-        # TODO(student): implement iterative reverse diffusion and action slicing.
-        action_pred = torch.zeros(
-            (obs.shape[0], self.horizon, self.action_dim),
+        self.eval()
+        batch_size = obs.shape[0]
+        obs = self.normalizer.normalize_field("obs", obs)
+        global_cond = obs[:, : self.n_obs_steps].reshape(batch_size, -1)
+
+        action_pred = torch.randn(
+            (batch_size, self.horizon, self.action_dim),
             device=obs.device,
             dtype=obs.dtype,
         )
+        self.noise_scheduler.set_timesteps(self.num_inference_steps)
+        for timestep in self.noise_scheduler.timesteps:
+            noise_pred = self.model(action_pred, timestep, global_cond)
+            action_pred = self.noise_scheduler.step(noise_pred, timestep, action_pred)
+
+        # back to pixels once, after the last step
+        action_pred = self.normalizer.unnormalize_field("action", action_pred)
         start = self.n_obs_steps - 1
         return {
             "action": action_pred[:, start : start + self.n_action_steps],

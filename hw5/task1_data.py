@@ -78,18 +78,29 @@ def create_sequence_indices(
         episode boundary.
     """
     # ======= INSERT YOUR CODE BELOW =======
-    # TODO(student): enumerate each selected episode's valid and padded windows.
     episode_ends = np.asarray(episode_ends, dtype=np.int64)
     selected = np.ones(len(episode_ends), dtype=bool) if episode_mask is None else episode_mask
     indices: list[SequenceIndex] = []
     episode_start = 0
     for episode_id, episode_end in enumerate(episode_ends):
+        episode_end = int(episode_end)
         if selected[episode_id]:
-            length = int(episode_end - episode_start)
-            for offset in range(max(1, length - horizon + 1)):
-                end = min(episode_start + offset + horizon, int(episode_end))
-                indices.append(SequenceIndex(episode_start + offset, end, 0, end - episode_start - offset))
-        episode_start = int(episode_end)
+            length = episode_end - episode_start
+
+            for local_start in range(-pad_before, length - horizon + pad_after + 1):
+                real_start = max(local_start, 0)
+                real_end = min(local_start + horizon, length)
+                sample_start = real_start - local_start
+                sample_end = sample_start + (real_end - real_start)
+                indices.append(
+                    SequenceIndex(
+                        episode_start + real_start,
+                        episode_start + real_end,
+                        sample_start,
+                        sample_end,
+                    )
+                )
+        episode_start = episode_end
     return indices
     # ======= DO NOT MODIFY CODE OUTSIDE THIS BLOCK =======
 
@@ -202,11 +213,18 @@ class LinearNormalizer:
             ``self.stats[key]`` for every input field.
         """
         # ======= INSERT YOUR CODE BELOW =======
-        # TODO(student): fit midpoint and half-range statistics per feature.
         self.stats = {}
         for key, value in data.items():
-            width = int(value.shape[-1])
-            self.stats[key] = {"center": torch.zeros(width), "scale": torch.ones(width)}
+            flat = torch.as_tensor(value, dtype=torch.float32)
+            flat = flat.reshape(-1, flat.shape[-1])
+            low = flat.min(dim=0).values
+            high = flat.max(dim=0).values
+            center = (high + low) / 2.0
+            scale = (high - low) / 2.0
+
+            # a feature that never changes would divide by zero
+            scale = torch.where(scale < self.eps, torch.ones_like(scale), scale)
+            self.stats[key] = {"center": center, "scale": scale}
         # ======= DO NOT MODIFY CODE OUTSIDE THIS BLOCK =======
 
     @staticmethod

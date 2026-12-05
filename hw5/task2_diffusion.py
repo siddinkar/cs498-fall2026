@@ -147,8 +147,21 @@ class DDIMScheduler:
             (DDIM ``eta=0``); the final step returns predicted ``x_0``.
         """
         # ======= INSERT YOUR CODE BELOW =======
-        # TODO(student): implement the deterministic DDIM eta=0 update.
-        return sample
+        t = int(timestep.item()) if torch.is_tensor(timestep) else int(timestep)
+        alphas_cumprod = self.alphas_cumprod.to(sample.device)
+        alpha_bar_t = alphas_cumprod[t]
+
+        # clean plan implied by the predicted noise
+        x0_pred = (sample - (1.0 - alpha_bar_t).sqrt() * model_output) / alpha_bar_t.sqrt()
+        x0_pred = x0_pred.clamp(-1.5, 1.5)
+
+        prev_t = self._previous_timestep(t)
+        if prev_t < 0:
+            return x0_pred
+
+        # same clean plan and same noise, mixed at the lower noise level
+        alpha_bar_prev = alphas_cumprod[prev_t]
+        return alpha_bar_prev.sqrt() * x0_pred + (1.0 - alpha_bar_prev).sqrt() * model_output
         # ======= DO NOT MODIFY CODE OUTSIDE THIS BLOCK =======
 
 
@@ -230,8 +243,12 @@ class FiLMResidualBlock(nn.Module):
             projected residual. Expand scale and bias over the time axis.
         """
         # ======= INSERT YOUR CODE BELOW =======
-        # TODO(student): implement FiLM modulation followed by the residual sum.
-        return self.residual(features)
+        hidden = self.block1(features)
+        film = self.cond_encoder(condition)
+        scale, bias = film.chunk(2, dim=-1)
+        hidden = hidden * (1.0 + scale.unsqueeze(-1)) + bias.unsqueeze(-1)
+        hidden = self.block2(hidden)
+        return hidden + self.residual(features)
         # ======= DO NOT MODIFY CODE OUTSIDE THIS BLOCK =======
 
 

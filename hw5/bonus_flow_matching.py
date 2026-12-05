@@ -78,8 +78,20 @@ class FlowMatchingPolicy(nn.Module):
         flattened observation condition, then return mean squared error.
         """
         # ======= INSERT YOUR CODE BELOW =======
-        # TODO(student): implement the velocity flow-matching loss.
-        return sum((parameter.square().sum() for parameter in self.parameters())) * 0.0
+        obs = self.normalizer.normalize_field("obs", batch["obs"])
+        action = self.normalizer.normalize_field("action", batch["action"])
+        batch_size = action.shape[0]
+        global_cond = obs[:, : self.n_obs_steps].reshape(batch_size, -1)
+
+        source = torch.randn_like(action)
+        time = torch.rand(batch_size, device=action.device, dtype=action.dtype)
+        time_view = time.reshape(batch_size, 1, 1)
+
+        # straight line from noise at time 0 to the expert plan at time 1
+        path = (1.0 - time_view) * source + time_view * action
+        target = action - source
+        velocity = self.predict_velocity(path, time, global_cond)
+        return F.mse_loss(velocity, target)
         # ======= DO NOT MODIFY CODE OUTSIDE THIS BLOCK =======
 
     @torch.no_grad()
@@ -93,12 +105,24 @@ class FlowMatchingPolicy(nn.Module):
         chunk beginning at n_obs_steps-1.
         """
         # ======= INSERT YOUR CODE BELOW =======
-        # TODO(student): implement Euler flow sampling and aligned action slicing.
-        action_pred = torch.zeros(
-            (obs.shape[0], self.horizon, self.action_dim),
+        self.eval()
+        batch_size = obs.shape[0]
+        obs = self.normalizer.normalize_field("obs", obs)
+        global_cond = obs[:, : self.n_obs_steps].reshape(batch_size, -1)
+
+        action_pred = torch.randn(
+            (batch_size, self.horizon, self.action_dim),
             device=obs.device,
             dtype=obs.dtype,
         )
+        step_size = 1.0 / self.num_inference_steps
+        for k in range(self.num_inference_steps):
+            time = torch.full((batch_size,), k * step_size, device=obs.device, dtype=obs.dtype)
+            velocity = self.predict_velocity(action_pred, time, global_cond)
+            action_pred = action_pred + velocity * step_size
+
+        # back to pixels once, after the last step
+        action_pred = self.normalizer.unnormalize_field("action", action_pred)
         start = self.n_obs_steps - 1
         return {
             "action": action_pred[:, start : start + self.n_action_steps],
