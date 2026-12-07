@@ -1,0 +1,223 @@
+\documentclass[11pt]{article}
+\usepackage[margin=0.85in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,booktabs,graphicx,xurl,hyperref}
+\graphicspath{{outputs/task1/}{outputs/task2/}{outputs/task3/pusht_train/}{outputs/task3/pusht_train/report_rollouts/media/}{outputs/bonus_flow/pusht_train/}{outputs/bonus_flow/pusht_train/report_rollouts/media/}}
+\hypersetup{pdftitle={CS 498 HW5 Report},pdfauthor={Siddharth Dinkar}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.9}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.85}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{5}
+
+\title{\vspace{-0.6in}CS 498 HW5 Report\\Diffusion Policy for Push-T}
+\author{Siddharth Dinkar (sdinkar2)}
+\date{Fall 2026\vspace{-0.15in}}
+
+\begin{document}
+\maketitle
+
+\section{Demonstration sequences and normalization}
+
+Each Push-T observation has 20 numbers, the $x$ and $y$ positions of nine block keypoints followed by the pusher position. Each action has 2 numbers, the target pusher position in pixels. A training sample is a window of $T = 16$ consecutive timesteps, so one sample holds observations of shape $[16, 20]$ and actions of shape $[16, 2]$, and a batch of 256 has shapes $[256, 16, 20]$ and $[256, 16, 2]$. The policy conditions on $T_o = 2$ observation steps and executes $T_a = 8$ action steps.
+
+\path{create_sequence_indices} handles one episode at a time. For an episode of length $L$ that starts at buffer row $b$, the window start $j$ is counted from the first row of that episode and runs from $-p_b$ to $L - T + p_a$ inclusive, with $p_b = T_o - 1 = 1$ and $p_a = T_a - 1 = 7$. The window covers local rows $j$ to $j + T - 1$. This interval is clipped to rows $0$ through $L - 1$ before $b$ is added, so every returned buffer slice lies inside one episode and no window mixes rows from two demonstrations. Each episode contributes $L - T + p_b + p_a + 1 = L - 7$ windows.
+
+The function also returns where the real rows sit inside the 16 slots. A window with $j = -1$ has one empty slot at the front, so its real rows start at slot 1. The provided slicing code copies the real rows into their slots, fills the earlier slots with the first real row and fills the later slots with the last real row. Figure~\ref{fig:windows} shows both cases. In the left panel slot 0 repeats the value of slot 1 near 344. In the right panel slot 15 repeats the value of slot 14 near 272.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth]{outputs/task1/sequence_windows.png}
+\caption{One window with leading padding and one with trailing padding. The shaded slots repeat the nearest real row.}
+\label{fig:windows}
+\end{figure}
+
+The normalizer stores one center $c$ and one scale $s$ per feature, the midpoint and the half range of that feature over the whole dataset, and maps data with $(x - c)/s$. The smallest value of a feature goes to $-1$ and the largest goes to $+1$. A feature that never changes gets a scale of 1 so the division is safe. Figure~\ref{fig:norm} confirms the range. Observation feature 0 spans about 105 to 450 pixels before normalization and $-1$ to $1$ after it. The action scatter keeps its shape while both axes move to the range $-1$ to $1$. Both figures come from the small synthetic dataset that \path{task1_data.py} generates, which gives 68 training windows and 17 validation windows.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.56\linewidth]{outputs/task1/normalization.png}
+\caption{Observation feature 0 and the action coordinates before and after normalization.}
+\label{fig:norm}
+\end{figure}
+
+\section{DDIM and conditional temporal U-Net}
+
+The provided forward process mixes a clean normalized action trajectory $x_0$ with Gaussian noise $\epsilon$,
+\[
+x_t = \sqrt{\bar\alpha_t}\, x_0 + \sqrt{1 - \bar\alpha_t}\, \epsilon ,
+\]
+where $\bar\alpha_t$ is the cumulative product of $1 - \beta$ up to step $t$. Training uses 100 timesteps with the cosine schedule.
+
+\path{DDIMScheduler.step} first solves this equation for the clean trajectory using the predicted noise $\hat\epsilon$ and clamps the result,
+\[
+\hat x_0 = \mathrm{clip}\!\left(\frac{x_t - \sqrt{1 - \bar\alpha_t}\, \hat\epsilon}{\sqrt{\bar\alpha_t}},\, -1.5,\, 1.5\right).
+\]
+It then rebuilds the sample at the next lower timestep $s$ with the same predicted noise and adds no new randomness,
+\[
+x_s = \sqrt{\bar\alpha_s}\, \hat x_0 + \sqrt{1 - \bar\alpha_s}\, \hat\epsilon .
+\]
+Inference uses 50 of the 100 timesteps, so the active list is 99, 97, 95 and so on down to 0. The spacing is 2 almost everywhere, but the list goes from 51 to 48. For this reason the code reads $s$ from the active list with \path{_previous_timestep} and makes no assumption about the stride. When $t$ is the last entry of the list, $s$ is negative and the step returns $\hat x_0$. The clamp matters at high noise. At $t = 99$ the value of $\bar\alpha_t$ is about $2.4 \times 10^{-7}$, so dividing by $\sqrt{\bar\alpha_t}$ multiplies any error in $\hat\epsilon$ by about 2000.
+
+\path{FiLMResidualBlock.forward} applies the first convolution block to get features $h$ of shape $[B, C, 16]$. A Mish activation and a linear layer map the condition vector to $2C$ numbers, which are split into a scale $a$ and a bias $b$ with $C$ numbers each. Both are expanded over the time axis and applied as $h\,(1 + a) + b$, so each channel is rescaled and shifted by the same amount at all 16 positions. The second convolution block follows. The block output adds the input, which passes through a $1 \times 1$ convolution when the channel counts differ.
+
+The condition vector has 168 numbers. The provided sinusoidal embedding and a small MLP turn the diffusion timestep into 128 numbers, and the 40 numbers of the two flattened observations are appended. The U-Net passes this vector to every residual block, so the timestep and the observations act on every layer.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{outputs/task2/task2_visual_checkpoint.png}
+\caption{Task 2 visual checkpoint. Noise schedule, forward noised trajectory at five timesteps, oracle DDIM reverse and the output of the untrained U-Net.}
+\label{fig:task2}
+\end{figure}
+
+In Figure~\ref{fig:task2} the trajectory at $t = 0$ is the clean sine wave. At $t = 10$ it is close to the clean curve, at $t = 30$ the shape is still visible under clear noise, and at $t = 60$ and $t = 99$ the structure is gone. This follows $\bar\alpha_t$, which stays near 1 for small $t$ and falls to nearly 0 at $t = 99$. The weight $\sqrt{\bar\alpha_t}$ on the clean signal shrinks while the weight on the noise grows. In the oracle test the true noise is given to the reverse update in place of a network prediction. The recovered $\hat x_0$ is then exact up to rounding at every step, and the reverse curve lies on the clean curve with a mean absolute error of $3.6 \times 10^{-5}$. The last panel shows the U-Net output for a batch of 5, which has the same $[5, 16, 2]$ shape as its input.
+
+\section{Training}
+
+The smoke run trains a small model for 20 steps on synthetic data. It finished on CUDA with a final loss of 0.379 and saved a checkpoint. The API check returned a finite loss of 0.960 and an action chunk of shape $[2, 8, 2]$. Table~\ref{tab:config} lists the configuration of the required full run.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{ll}
+\toprule
+Setting & Value \\
+\midrule
+Observation and action dimensions & 20 and 2 \\
+Horizon, observation steps, action steps & 16, 2, 8 \\
+U-Net channel widths & 128, 256, 512 \\
+Trainable parameters & 16{,}687{,}874 \\
+Batch size & 256 \\
+Gradient steps & 30{,}000 \\
+Optimizer & AdamW, learning rate $10^{-4}$, weight decay $10^{-6}$ \\
+Gradient clipping & 1.0 \\
+EMA & on, EMA weights used for evaluation \\
+Checkpoint interval & 7{,}500 steps \\
+Training timesteps & 100 \\
+Sampler & deterministic DDIM, 50 steps \\
+Training device and evaluation device & CUDA and CUDA \\
+Training time & 17 min 23 s \\
+\bottomrule
+\end{tabular}
+\caption{Configuration of the full training run.}
+\label{tab:config}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.55\linewidth]{outputs/task3/pusht_train/loss_curve.png}
+\caption{Training and validation loss of the full run.}
+\label{fig:loss}
+\end{figure}
+
+The training loss fell from 1.115 at step 1 to 0.0126 at step 30{,}000. The validation loss was 0.042 at step 1{,}000, reached its lowest value of 0.026 at step 5{,}000 and then rose to 0.053 at step 30{,}000. The validation split holds 2 percent of the demonstrations, so it is small and its loss is noisy. The upward trend still suggests some overfitting of the noise prediction objective. Section 4 shows that rollout success kept improving until step 22{,}500, so the validation loss was a poor guide to task performance in this run.
+
+\path{compute_loss} normalizes the observations and actions of a batch to the range $-1$ to $1$. The first two observation steps are flattened into a condition vector of 40 numbers per sample. For each sample it draws Gaussian noise with the same shape as the normalized action trajectory and one timestep uniformly from 0 to 99, and \path{q_sample} mixes the two with the forward equation of Section 2. The U-Net receives the noisy trajectory, the timestep and the observation condition and predicts the noise. The loss is the mean squared error between the predicted noise and the noise that was added. Noise is added to the actions only. The observations stay clean and enter the network through the FiLM condition, so the network learns the distribution of expert action sequences given the current state of the pusher and the block. Normalizing the actions first puts the data on the same scale as the unit variance noise.
+
+\section{Push-T rollout evaluation}
+
+Every checkpoint was evaluated with the EMA weights and 50 DDIM steps on the same 20 seeds, 100000 to 100019. A rollout counts as a success when the environment reports success or the maximum reward reaches 0.999, and it stops after 300 steps. Table~\ref{tab:sweep} gives the results.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{rrrr}
+\toprule
+Step & Successes of 20 & Success rate & Mean maximum reward \\
+\midrule
+7{,}500 & 10 & 0.50 & 0.978 \\
+15{,}000 & 12 & 0.60 & 0.972 \\
+22{,}500 & 16 & 0.80 & 0.991 \\
+30{,}000 & 14 & 0.70 & 0.994 \\
+\bottomrule
+\end{tabular}
+\caption{Fixed seed evaluation of the four DDIM checkpoints.}
+\label{tab:sweep}
+\end{table}
+
+The selection rule is the highest success rate, with ties broken by the mean maximum reward. It selects the checkpoint at step 22{,}500, which has a 20 seed success rate of 0.80 and a mean maximum reward of 0.991. With 20 seeds one rollout changes the success rate by 0.05, so the gap between steps 22{,}500 and 30{,}000 is two rollouts and could come from seed noise. The four failures of the selected checkpoint are seeds 100000, 100013, 100015 and 100019. All four ran the full 300 steps and reached maximum rewards between 0.92 and 0.97.
+
+The report videos use seed 100018 as the successful seed and seed 100015 as the lowest reward seed, which is also a failure. The files are \path{rollout_seed_100018.mp4} and \path{rollout_seed_100015.mp4} under \path{outputs/task3/pusht_train/report_rollouts/media/}. Figures~\ref{fig:success} and~\ref{fig:failure} show their contact sheets.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.66\linewidth]{outputs/task3/pusht_train/report_rollouts/media/rollout_seed_100018_frames.png}
+\caption{Seed 100018, success after 147 steps.}
+\label{fig:success}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.66\linewidth]{outputs/task3/pusht_train/report_rollouts/media/rollout_seed_100015_frames.png}
+\caption{Seed 100015, failure with a maximum reward of 0.923 after 300 steps.}
+\label{fig:failure}
+\end{figure}
+
+In \path{rollout_seed_100018.mp4} the pusher starts in the upper right, moves around to the left side of the block and first rotates it so that its orientation matches the target. It then goes below the block and pushes it up and to the right onto the target. A last push from the upper left finishes the alignment and the episode succeeds after 147 steps.
+
+In \path{rollout_seed_100015.mp4} the block starts below the target with a different orientation. The pusher goes under the block, pushes it up onto the target within about 70 steps and turns it over the next 100 steps. From about step 200 the block covers the target except for a thin strip along one edge. The pusher stays on the right side of the block for the last 100 steps and its small moves do not close the gap. The reward peaks at 0.923 and the episode ends at the step limit.
+
+The policy predicts 16 actions and executes 8 of them before it observes the scene again. This helps because the 8 executed actions come from one sampled plan. The motion stays consistent and the pusher does not switch between different ways of approaching the block from one step to the next. The same choice hurts when precise feedback is needed. During the 8 executed steps the policy does not see how the block responded, so small alignment errors near the target are corrected slowly. The failures fit this pattern. Each of them brings the block onto most of the target and then runs out of steps during the final alignment.
+
+The evaluation ran on CUDA. The file \path{report_rollouts/eval_metrics.json} records the device as \path{cuda} with \path{deterministic_algorithms} true, \path{cudnn_deterministic} true, \path{cudnn_allow_tf32} true, \path{cuda_matmul_allow_tf32} false and \path{float32_matmul_precision} set to \path{highest}. These are the deterministic kernel and cuDNN TF32 settings that the provided evaluator applies on CUDA, so the recorded backend matches the device used.
+
+\section*{Optional bonus: conditional flow matching}
+
+The flow matching policy reuses the U-Net, the data pipeline, the normalizer and the training loop. For a normalized expert trajectory $y$, a Gaussian source trajectory $z$ and one time $t$ drawn uniformly from $[0, 1]$ per sample, the interpolation path and the target velocity are
+\[
+x_t = (1 - t)\, z + t\, y, \qquad u = y - z .
+\]
+The path is a straight line from noise to data, so the target velocity is the same at every $t$. The loss is the mean squared error between the predicted velocity $v_\theta(x_t, t, c)$ and $u$, where $c$ is the same 40 number observation condition as in the DDIM policy. The time is multiplied by 100 before it enters the timestep embedding.
+
+Sampling starts from Gaussian noise at $t = 0$ and integrates the learned velocity field with $K = 20$ explicit Euler steps,
+\[
+x_{k+1} = x_k + \frac{1}{K}\, v_\theta\!\left(x_k, \tfrac{k}{K}, c\right), \qquad k = 0, \ldots, K - 1 .
+\]
+The result at $t = 1$ is unnormalized and the same action chunk is returned, positions 1 through 8 of the 16 step plan.
+
+The run used the same model, batch size and optimizer as the DDIM run for 15{,}000 steps on CUDA, with checkpoints every 2{,}500 steps. The training loss fell from 1.247 at step 1 to 0.032 at step 15{,}000. The validation loss was lowest at 0.076 at step 3{,}000 and ended at 0.115. These values cannot be compared directly with the DDIM losses because the regression target is different.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{rrrr}
+\toprule
+Step & Successes of 20 & Success rate & Mean maximum reward \\
+\midrule
+2{,}500 & 5 & 0.25 & 0.930 \\
+5{,}000 & 15 & 0.75 & 0.994 \\
+7{,}500 & 9 & 0.45 & 0.962 \\
+10{,}000 & 11 & 0.55 & 0.990 \\
+12{,}500 & 14 & 0.70 & 0.997 \\
+15{,}000 & 14 & 0.70 & 0.993 \\
+\bottomrule
+\end{tabular}
+\caption{Fixed seed evaluation of the six flow matching checkpoints with 20 Euler steps.}
+\label{tab:flow}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.4\linewidth]{outputs/bonus_flow/pusht_train/loss_curve.png}\hfill
+\includegraphics[width=0.58\linewidth]{outputs/bonus_flow/pusht_train/report_rollouts/media/rollout_seed_100018_frames.png}
+\caption{Flow matching loss curve and the contact sheet of seed 100018, a failure with a maximum reward of 0.959.}
+\label{fig:flow}
+\end{figure}
+
+The same selection rule picks step 5{,}000 with a success rate of 0.75 and a mean maximum reward of 0.994. The rollout videos are under \path{outputs/bonus_flow/pusht_train/report_rollouts/media/}. The file \mbox{\path{rollout_seed_100019.mp4}} shows a success after 257 steps and \mbox{\path{rollout_seed_100018.mp4}} shows the lowest reward seed.
+
+The best flow checkpoint is one rollout behind the best DDIM checkpoint, 15 successes against 16. It gets there with 20 network evaluations per plan where DDIM uses 50, and after 5{,}000 training steps where the best DDIM checkpoint needed 22{,}500. Its success rate is less stable across checkpoints and moves between 5 and 15 successes without a clear trend. The two policies also fail on different seeds. The selected flow checkpoint fails on seeds 100006, 100007, 100011, 100012 and 100018, and none of these is a DDIM failure. On seed 100018 the flow policy moves the block onto the target within about 70 steps, which is faster than the DDIM policy on the same seed, but it leaves a small offset. It then circles the block with small touches until the step limit, while the DDIM policy solves this seed in 147 steps. As with DDIM, every flow failure is a near miss with a maximum reward above 0.95.
+
+\section*{AI-use declaration}
+Check one statement.
+
+\begin{itemize}
+  \item[$\square$] I did not use generative AI for this homework.
+  \item[$\boxtimes$] I used generative AI only in ways explicitly allowed by the
+  course policy. Tool/model, purpose, and affected files: I used Claude Fable 5.2 for the bonus flow matching.py part. This was allowed by the previous set of homework.
+\end{itemize}
+
+I confirm that any submitted code, figures, numerical results, and written
+analysis comply with the course collaboration and AI-use policy.
+
+\end{document}

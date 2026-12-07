@@ -1,0 +1,36 @@
+{
+  "rollouts": [
+    {
+      "seed": 100018,
+      "max_reward": 1.0,
+      "is_success": true,
+      "steps": 147,
+      "video": "outputs/task3/pusht_train/report_rollouts/media/rollout_seed_100018.mp4",
+      "contact_sheet": "outputs/task3/pusht_train/report_rollouts/media/rollout_seed_100018_frames.png"
+    },
+    {
+      "seed": 100015,
+      "max_reward": 0.9231077153892282,
+      "is_success": false,
+      "steps": 300,
+      "video": "outputs/task3/pusht_train/report_rollouts/media/rollout_seed_100015.mp4",
+      "contact_sheet": "outputs/task3/pusht_train/report_rollouts/media/rollout_seed_100015_frames.png"
+    }
+  ],
+  "mean_max_reward": 0.9615538576946141,
+  "success_rate": 0.5,
+  "success_reward_threshold": 0.999,
+  "num_rollouts": 2,
+  "checkpoint": "outputs/task3/pusht_train/ckpt_022500.pt",
+  "used_ema": true,
+  "saved_videos": true,
+  "num_inference_steps": 50,
+  "device": "cuda",
+  "reproducibility": {
+    "deterministic_algorithms": true,
+    "cudnn_deterministic": true,
+    "cudnn_allow_tf32": true,
+    "cuda_matmul_allow_tf32": false,
+    "float32_matmul_precision": "highest"
+  }
+}

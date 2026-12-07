@@ -1,0 +1,8 @@
+{
+  "step": 22500,
+  "checkpoint": "outputs/task3/pusht_train/ckpt_022500.pt",
+  "success_rate": 0.8,
+  "mean_max_reward": 0.9912747888308239,
+  "num_rollouts": 20,
+  "metrics": "outputs/task3/pusht_train/eval_ckpt_022500/eval_metrics.json"
+}

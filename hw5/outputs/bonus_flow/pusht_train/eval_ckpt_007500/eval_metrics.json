@@ -1,0 +1,180 @@
+{
+  "rollouts": [
+    {
+      "seed": 100000,
+      "max_reward": 1.0,
+      "is_success": true,
+      "steps": 223,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100001,
+      "max_reward": 0.9966863589967248,
+      "is_success": false,
+      "steps": 300,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100002,
+      "max_reward": 1.0,
+      "is_success": true,
+      "steps": 55,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100003,
+      "max_reward": 0.9825865906516542,
+      "is_success": false,
+      "steps": 300,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100004,
+      "max_reward": 0.34191746637526427,
+      "is_success": false,
+      "steps": 300,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100005,
+      "max_reward": 0.9801221869855675,
+      "is_success": false,
+      "steps": 300,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100006,
+      "max_reward": 1.0,
+      "is_success": true,
+      "steps": 151,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100007,
+      "max_reward": 1.0,
+      "is_success": true,
+      "steps": 181,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100008,
+      "max_reward": 0.9831992005204203,
+      "is_success": false,
+      "steps": 300,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100009,
+      "max_reward": 0.9948129511082131,
+      "is_success": false,
+      "steps": 300,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100010,
+      "max_reward": 1.0,
+      "is_success": true,
+      "steps": 270,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100011,
+      "max_reward": 0.9919407073091215,
+      "is_success": false,
+      "steps": 300,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100012,
+      "max_reward": 1.0,
+      "is_success": true,
+      "steps": 201,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100013,
+      "max_reward": 1.0,
+      "is_success": true,
+      "steps": 142,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100014,
+      "max_reward": 0.9935418669555297,
+      "is_success": false,
+      "steps": 300,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100015,
+      "max_reward": 0.9953797680742628,
+      "is_success": false,
+      "steps": 300,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100016,
+      "max_reward": 1.0,
+      "is_success": true,
+      "steps": 286,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100017,
+      "max_reward": 0.9833642954680031,
+      "is_success": false,
+      "steps": 300,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100018,
+      "max_reward": 1.0,
+      "is_success": true,
+      "steps": 215,
+      "video": null,
+      "contact_sheet": null
+    },
+    {
+      "seed": 100019,
+      "max_reward": 0.996380669792322,
+      "is_success": false,
+      "steps": 300,
+      "video": null,
+      "contact_sheet": null
+    }
+  ],
+  "mean_max_reward": 0.9619966031118542,
+  "success_rate": 0.45,
+  "success_reward_threshold": 0.999,
+  "num_rollouts": 20,
+  "checkpoint": "outputs/bonus_flow/pusht_train/ckpt_007500.pt",
+  "used_ema": true,
+  "saved_videos": false,
+  "num_inference_steps": 20,
+  "device": "cuda",
+  "reproducibility": {
+    "deterministic_algorithms": true,
+    "cudnn_deterministic": true,
+    "cudnn_allow_tf32": true,
+    "cuda_matmul_allow_tf32": false,
+    "float32_matmul_precision": "highest"
+  }
+}

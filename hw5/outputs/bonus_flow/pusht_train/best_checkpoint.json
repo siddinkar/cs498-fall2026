@@ -1,0 +1,8 @@
+{
+  "step": 5000,
+  "checkpoint": "outputs/bonus_flow/pusht_train/ckpt_005000.pt",
+  "success_rate": 0.75,
+  "mean_max_reward": 0.9937895252357369,
+  "num_rollouts": 20,
+  "metrics": "outputs/bonus_flow/pusht_train/eval_ckpt_005000/eval_metrics.json"
+}

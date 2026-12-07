@@ -1,0 +1,7 @@
+step,checkpoint,success_rate,mean_max_reward,num_rollouts,metrics
+2500,outputs/bonus_flow/pusht_train/ckpt_002500.pt,0.25,0.9302889250373223,20,outputs/bonus_flow/pusht_train/eval_ckpt_002500/eval_metrics.json
+5000,outputs/bonus_flow/pusht_train/ckpt_005000.pt,0.75,0.9937895252357369,20,outputs/bonus_flow/pusht_train/eval_ckpt_005000/eval_metrics.json
+7500,outputs/bonus_flow/pusht_train/ckpt_007500.pt,0.45,0.9619966031118542,20,outputs/bonus_flow/pusht_train/eval_ckpt_007500/eval_metrics.json
+10000,outputs/bonus_flow/pusht_train/ckpt_010000.pt,0.55,0.9904944158374193,20,outputs/bonus_flow/pusht_train/eval_ckpt_010000/eval_metrics.json
+12500,outputs/bonus_flow/pusht_train/ckpt_012500.pt,0.7,0.9967657391662936,20,outputs/bonus_flow/pusht_train/eval_ckpt_012500/eval_metrics.json
+15000,outputs/bonus_flow/pusht_train/ckpt_015000.pt,0.7,0.9931237754263726,20,outputs/bonus_flow/pusht_train/eval_ckpt_015000/eval_metrics.json

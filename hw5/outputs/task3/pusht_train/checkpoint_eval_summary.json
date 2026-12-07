@@ -1,0 +1,34 @@
+[
+  {
+    "step": 7500,
+    "checkpoint": "outputs/task3/pusht_train/ckpt_007500.pt",
+    "success_rate": 0.5,
+    "mean_max_reward": 0.9781877229794104,
+    "num_rollouts": 20,
+    "metrics": "outputs/task3/pusht_train/eval_ckpt_007500/eval_metrics.json"
+  },
+  {
+    "step": 15000,
+    "checkpoint": "outputs/task3/pusht_train/ckpt_015000.pt",
+    "success_rate": 0.6,
+    "mean_max_reward": 0.9719544782909889,
+    "num_rollouts": 20,
+    "metrics": "outputs/task3/pusht_train/eval_ckpt_015000/eval_metrics.json"
+  },
+  {
+    "step": 22500,
+    "checkpoint": "outputs/task3/pusht_train/ckpt_022500.pt",
+    "success_rate": 0.8,
+    "mean_max_reward": 0.9912747888308239,
+    "num_rollouts": 20,
+    "metrics": "outputs/task3/pusht_train/eval_ckpt_022500/eval_metrics.json"
+  },
+  {
+    "step": 30000,
+    "checkpoint": "outputs/task3/pusht_train/ckpt_030000.pt",
+    "success_rate": 0.7,
+    "mean_max_reward": 0.9941508443554767,
+    "num_rollouts": 20,
+    "metrics": "outputs/task3/pusht_train/eval_ckpt_030000/eval_metrics.json"
+  }
+]
