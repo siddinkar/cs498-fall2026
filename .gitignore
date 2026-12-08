@@ -19,3 +19,17 @@ venv/
 *.zip
 .venv-utonia/
 Utonia/
+
+# Final Track 2 local installs, downloads and run outputs
+final-track2/env/bootstrap/
+final-track2/env/tools/
+final-track2/env/baseline_2d/
+final-track2/env/fire3d/.conda/
+final-track2/env/blender/
+final-track2/env/ffmpeg/
+final-track2/env/ffmpeg_bin/
+final-track2/cache/
+final-track2/third_party/
+final-track2/outputs/
+final-track2/data/scenes/
+final-track2/data/downloads/
