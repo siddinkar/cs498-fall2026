@@ -21,6 +21,10 @@ VARIANTS = {
     'free_f12': {'label_free': True, 'merge_box_iou': 0.3, 'minimum_track_fraction': 0.0625},
     'free_size_f24': {'label_free': True, 'merge_box_iou': 0.3, 'size_ratio_gate': 2.5, 'minimum_track_fraction': 0.125},
     'free_size_f12': {'label_free': True, 'merge_box_iou': 0.3, 'size_ratio_gate': 2.5, 'minimum_track_fraction': 0.0625},
+    'size_f24': {'size_ratio_gate': 2.5, 'minimum_track_fraction': 0.125},
+    'size_f12': {'size_ratio_gate': 2.5, 'minimum_track_fraction': 0.0625},
+    'free_size2_f12': {'label_free': True, 'merge_box_iou': 0.3, 'size_ratio_gate': 2.0, 'minimum_track_fraction': 0.0625},
+    'free_size3_f12': {'label_free': True, 'merge_box_iou': 0.3, 'size_ratio_gate': 3.0, 'minimum_track_fraction': 0.0625},
 }
 
 
