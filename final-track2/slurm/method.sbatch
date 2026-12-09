@@ -28,8 +28,10 @@ case "$split" in
   *) echo "unknown split $split" >&2; exit 1 ;;
 esac
 
-# the repair step needs one package beyond the course environment
-python -c "import pymeshfix" 2>/dev/null || uv pip install "pymeshfix==0.18.1" "numpy==$(python -c 'import numpy; print(numpy.__version__)')"
+# two packages beyond the course environment: mesh repair and mesh simplification
+numpy_pin="numpy==$(python -c 'import numpy; print(numpy.__version__)')"
+python -c "import pymeshfix" 2>/dev/null || uv pip install "pymeshfix==0.18.1" "$numpy_pin"
+python -c "import fast_simplification" 2>/dev/null || uv pip install "fast-simplification==0.2.0" "$numpy_pin"
 
 first=$((SLURM_ARRAY_TASK_ID * per_job))
 for ((index = first; index < first + per_job && index < total; index++)); do

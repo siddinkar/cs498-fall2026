@@ -3,7 +3,7 @@ import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-SETTINGS = {'weld_decimals': 8, 'minimum_area_share': 0.01, 'uv_decimals': 4}
+SETTINGS = {'weld_decimals': 8, 'minimum_area_share': 0.01, 'uv_decimals': 4, 'chart_jump_uv': 0.05}
 
 
 def weld(vertices, faces, decimals):
@@ -99,14 +99,58 @@ def transfer_uv(vertices, faces, source_vertices, source_faces, source_uv, neigh
     return uv, best_distance
 
 
-def close_textured(mesh, cfg=SETTINGS):
-    """Closed version of a textured mesh that keeps its texture image and material."""
+def nearest_uv(points, source_triangles, source_face_uv, tree, neighbours=6):
+    """Texture coordinate of the closest point on the textured source surface, for each query point."""
+    _, candidates = tree.query(points, k=min(neighbours, len(source_triangles)))
+    candidates = candidates.reshape(len(points), -1)
+    best_uv, best_distance = np.zeros((len(points), 2)), np.full(len(points), np.inf)
+    for column in range(candidates.shape[1]):
+        index = candidates[:, column]
+        nearest, weights = closest_on_triangles(points, source_triangles[index])
+        distance = np.linalg.norm(nearest - points, axis=1)
+        closer = distance < best_distance
+        best_uv[closer] = np.einsum('ij,ijk->ik', weights[closer], source_face_uv[index[closer]])
+        best_distance[closer] = distance[closer]
+    return best_uv
+
+
+def retexture(vertices, faces, source, cfg=SETTINGS):
+    """Textured mesh with this geometry, taking texture coordinates, image and material from the source mesh."""
     import trimesh
-    source_vertices, source_faces = np.asarray(mesh.vertices, float), np.asarray(mesh.faces)
-    vertices, faces = close_mesh(source_vertices, source_faces, cfg)
-    uv, _ = transfer_uv(vertices, faces, source_vertices, source_faces, np.asarray(mesh.visual.uv, float))
-    # one vertex per distinct position and texture coordinate, so seams stay sharp and the rest stays shared
+    from scipy.spatial import cKDTree
+    source_vertices, source_faces = np.asarray(source.vertices, float), np.asarray(source.faces)
+    source_uv = np.asarray(source.visual.uv, float)
+    source_triangles = source_vertices[source_faces]
+    tree = cKDTree(source_triangles.mean(axis=1))
+    # shared coordinates: one per vertex, which keeps the file small
+    shared = nearest_uv(vertices, source_triangles, source_uv[source_faces], tree)[faces]
+    # a face whose corners landed in different texture charts gets its own coordinates from one source face
+    spread = np.max(np.linalg.norm(shared - shared[:, [1, 2, 0]], axis=2), axis=1)
+    split = spread > cfg['chart_jump_uv']
+    uv = shared.copy()
+    if split.any():
+        own, _ = transfer_uv(vertices, faces[split], source_vertices, source_faces, source_uv)
+        uv[split] = own
     corners = np.concatenate([vertices[faces].reshape(-1, 3), np.round(uv.reshape(-1, 2), cfg['uv_decimals'])], axis=1)
     unique, inverse = np.unique(corners, axis=0, return_inverse=True)
-    visual = trimesh.visual.TextureVisuals(uv=unique[:, 3:], material=mesh.visual.material)
+    visual = trimesh.visual.TextureVisuals(uv=unique[:, 3:], material=source.visual.material)
     return trimesh.Trimesh(unique[:, :3], inverse.reshape(-1, 3), visual=visual, process=False)
+
+
+def close_textured(mesh, cfg=SETTINGS):
+    """Closed version of a textured mesh that keeps its texture image and material."""
+    vertices, faces = close_mesh(np.asarray(mesh.vertices, float), np.asarray(mesh.faces), cfg)
+    return retexture(vertices, faces, mesh, cfg)
+
+
+def reduce_faces(mesh, target, cfg=SETTINGS):
+    """Simplify a textured mesh to about this many faces and keep its texture."""
+    import fast_simplification
+    if len(mesh.faces) <= target:
+        return mesh
+    vertices, faces = weld(np.asarray(mesh.vertices, float), np.asarray(mesh.faces), cfg['weld_decimals'])
+    out_vertices, out_faces = fast_simplification.simplify(vertices.astype(np.float32), faces.astype(np.int32), target_count=int(target))[:2]
+    out_vertices, out_faces = np.asarray(out_vertices, float), np.asarray(out_faces)
+    if len(out_faces) == 0 or len(out_faces) >= len(mesh.faces):
+        return mesh
+    return retexture(out_vertices, out_faces, mesh, cfg)

@@ -3,11 +3,11 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=48G
-#SBATCH --time=01:00:00
+#SBATCH --time=00:30:00
 #SBATCH --output=slurm/%x_%A_%a.out
 
 # fusion with changed settings and mesh generation, reusing the depth and proposals of the baseline run
-# submit from final-track2/, one scene per array task by default, about 25 minutes per scene
+# submit from final-track2/, one scene per array task by default, about 9 minutes per scene
 # sbatch --array=0-9  slurm/variant_gpu.sbatch val free_size_f12     covers val scenes 0 to 9
 # sbatch --array=0-19 slurm/variant_gpu.sbatch test free_size_f12    covers test scenes 0 to 19
 
