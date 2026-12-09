@@ -86,7 +86,7 @@ def place_of(obj, objects):
     return 'stacked' if lo[2] - table['bounds'][1][2] > 0.03 else 'on table'
 
 
-def funnel(scene_dir, truth, predicted, pairs):
+def funnel(scene_dir, truth, predicted, pairs, fused):
     """Follow each true object through proposals, linking and fusion, and name the step that lost it."""
     cameras_path = scene_dir / 'evaluation/inputs/cameras.npz'
     frames = sorted(scene_dir.rglob('proposals/frame_*.json'))
@@ -142,6 +142,7 @@ def funnel(scene_dir, truth, predicted, pairs):
                 where[target] += 1
         size_cm = 100 * float((obj['bounds'][1] - obj['bounds'][0]).max())
         best_iou, best_pred = max(((box_iou(obj['bounds'], b), k) for k, b in predicted.items()), default=(0.0, None))
+        fused_iou = max((box_iou(obj['bounds'], b) for b in fused.values()), default=0.0)
         top = where.most_common(1)[0][0] if where else None
         if obj['id'] in matched:
             verdict = 'found'
@@ -161,7 +162,7 @@ def funnel(scene_dir, truth, predicted, pairs):
         rows.append(dict(id=obj['id'], size_cm=size_cm, place=place_of(obj, truth['objects']), pixels=float(np.median(widths)) if widths else 0.0,
                          visible=len(widths), hits=hits, label=labels.most_common(1)[0][0] if labels else '-',
                          where={str(k): v for k, v in where.most_common(3)}, split_tracks=len(tracks), longest_track=longest,
-                         best_iou=best_iou, best_pred=best_pred, verdict=verdict))
+                         best_iou=best_iou, best_pred=best_pred, fused_iou=fused_iou, verdict=verdict))
     return rows
 
 
@@ -171,19 +172,16 @@ def solid_stats(meshes):
     out = {}
     for key, mesh in meshes.items():
         _, info = _solid_components(dict(vertices=np.asarray(mesh.vertices, float), faces=np.asarray(mesh.faces)))
-        out[key] = (info['component_count'], info['convex_fallback_count'], bool(info['invalid_collision_solid']))
+        out[key] = (info.get('component_count', 0), info.get('convex_fallback_count', 0), bool(info.get('invalid_collision_solid', False)))
     return out
 
 
 def repair(mesh):
-    """Weld texture seams, then rebuild the mesh as one closed surface."""
-    import pymeshfix
+    """Close the mesh with the repair step of the method."""
     import trimesh
-    vertices, faces = np.asarray(mesh.vertices, float), np.asarray(mesh.faces)
-    unique, inverse = np.unique(np.round(vertices, 8), axis=0, return_inverse=True)
-    fixer = pymeshfix.MeshFix(unique, inverse.reshape(-1)[faces])
-    fixer.repair(joincomp=False, remove_smallest_components=True)
-    return trimesh.Trimesh(np.asarray(fixer.points, float), np.asarray(fixer.faces), process=False)
+    from methods.repair import close_mesh
+    vertices, faces = close_mesh(mesh.vertices, mesh.faces)
+    return trimesh.Trimesh(vertices, faces, process=False)
 
 
 def numeric_score(truth, meshes):
@@ -217,6 +215,25 @@ def numeric_score(truth, meshes):
     return groups
 
 
+def stage_seconds(scene_dir):
+    """Run time of each stage, from the timing files the stages saved."""
+    times = {}
+    for name in ('rgbd', 'proposals'):
+        summary = read(next(iter(sorted(scene_dir.rglob(name + '/summary.json'))), None))
+        if summary and 'seconds' in summary:
+            times[name] = summary['seconds']
+    listing = read(find(scene_dir, 'objects.json'))
+    if listing and 'seconds' in listing:
+        times['fusion'] = listing['seconds']
+    for path in sorted(scene_dir.rglob('*.json')):
+        if 'profil' in path.name or path.name == 'pipeline.json':
+            record = read(path) or {}
+            for key, value in (record.get('stages_seconds') or {}).items():
+                if isinstance(value, (int, float)):
+                    times['profile ' + key] = value
+    return times
+
+
 def survey_scene(job):
     scene_dir, do_repair = job
     from baselines.mesh_output import load_textured_meshes
@@ -232,9 +249,11 @@ def survey_scene(job):
     try:
         meshes = {entry['instance_id']: mesh for entry, mesh in load_textured_meshes(manifest_path)}
         out['solid'] = solid_stats(meshes)
+        out['faces'] = {key: len(mesh.faces) for key, mesh in meshes.items()}
     except Exception as error:
         meshes = None
         out['errors'].append(f'mesh load: {error!r}')
+    out['seconds'] = stage_seconds(scene_dir)
     truth = load_truth(scene_dir)
     out['metrics'] = (read(scene_dir / 'evaluation/reports/evaluation/default/metrics.json') or {}).get('groups')
     if truth:
@@ -243,7 +262,15 @@ def survey_scene(job):
         match = match_instances(gt, pred, {1})
         out['match'] = dict(tp=match['tp'], fp=match['fp'], fn=match['fn'], table=bool(match['support_complete']))
         try:
-            out['funnel'] = funnel(scene_dir, truth, predicted, match['pairs'])
+            listing = read(find(scene_dir, 'objects.json')) or {'objects': []}
+            fused = {row['object_id']: np.asarray(row['bbox_world'], float) for row in listing['objects']}
+            out['funnel'] = funnel(scene_dir, truth, predicted, match['pairs'], fused)
+            table = next(o['bounds'] for o in truth['objects'] if o['id'] == 1)
+            overlap, key = max(((box_iou(table, b), k) for k, b in predicted.items()), default=(0.0, None))
+            out['table'] = dict(overlap=overlap, true_cm=(100 * (table[1] - table[0])).round(0).tolist(),
+                                mesh_cm=(100 * (predicted[key][1] - predicted[key][0])).round(0).tolist() if key else None,
+                                fused_cm=(100 * (fused[key][1] - fused[key][0])).round(0).tolist() if key in fused else None,
+                                mesh_bottom_m=round(float(predicted[key][0][2]), 3) if key else None, true_bottom_m=round(float(table[0][2]), 3))
         except Exception as error:
             out['errors'].append(f'funnel: {error!r}')
     if do_repair and meshes:
@@ -252,7 +279,8 @@ def survey_scene(job):
             fixed = {key: repair(mesh) for key, mesh in meshes.items()}
             out['repair_seconds'] = time.time() - start
             out['repaired_solid'] = solid_stats(fixed)
-            out['bounds_shift_mm'] = max(1000 * float(np.abs(np.asarray(fixed[k].bounds) - np.asarray(meshes[k].bounds)).max()) for k in meshes)
+            out['shift_mm'] = {k: 1000 * float(np.abs(np.asarray(fixed[k].bounds) - np.asarray(meshes[k].bounds)).max()) for k in meshes}
+            out['bounds_shift_mm'] = max(out['shift_mm'].values())
             if truth:
                 out['variants'] = {'baseline': numeric_score(truth, meshes), 'repaired': numeric_score(truth, fixed)}
                 try:
@@ -280,10 +308,16 @@ def report(results, detail):
     if detail:
         for r in results:
             print(f"\n{r['scene']}  objects {len(r['categories'])}  {r.get('match', '')}")
+            if r.get('table'):
+                print(f"   table  {r['table']}")
+            if r.get('solid'):
+                print('   meshes ' + '  '.join(f"{k}:{r['categories'][i] if i < len(r['categories']) else '?'} pieces {s[0]}{' INVALID' if s[2] else ''}"
+                                               + (f" shift {r['shift_mm'][k]:.0f} mm" if r.get('shift_mm') and r['shift_mm'][k] > 5 else '')
+                                               for i, (k, s) in enumerate(sorted(r['solid'].items()))))
             for row in r.get('funnel') or []:
                 print(f"   true {row['id']:>2}  {row['size_cm']:5.1f} cm  {row['place']:<8}  {row['pixels']:5.1f} px  "
                       f"proposed {row['hits']:>3} of {row['visible']:>3}  as {row['label'][:14]:<14}  went {row['where']}  "
-                      f"split {row['split_tracks']} longest {row['longest_track']}  box overlap {row['best_iou']:.2f}  -> {row['verdict']}")
+                      f"split {row['split_tracks']} longest {row['longest_track']}  box overlap mesh {row['best_iou']:.2f} fused {row['fused_iou']:.2f}  -> {row['verdict']}")
             for error in r['errors']:
                 print('   ERROR', error)
 
@@ -298,7 +332,7 @@ def report(results, detail):
         scenes = [r for r in results if r['scene'].startswith(split) and 'solid' in r]
         print(f"   {split:<4} meshes {len(stats):>4}  replaced by hull {sum(s[1] > 0 for s in stats):>4}  "
               f"median pieces {int(np.median([s[0] for s in stats])):>4}  at the 512 limit {sum(s[0] >= 512 for s in stats):>3}  "
-              f"invalid {sum(s[2] for s in stats):>3}  scenes with any hull {sum(any(s[1] > 0 for s in r['solid'].values()) for r in scenes)} of {len(scenes)}")
+              f"over the 512 limit {sum(s[2] for s in stats):>3}  scenes with a mesh over the limit {sum(any(s[2] for s in r['solid'].values()) for r in scenes)} of {len(scenes)}  scenes with any hull {sum(any(s[1] > 0 for s in r['solid'].values()) for r in scenes)} of {len(scenes)}")
 
     print('\n[2] What happens to each true object? Dev and Val scenes that have been scored.')
     for split in ('dev', 'val'):
@@ -327,6 +361,15 @@ def report(results, detail):
             print(f"      missed objects: median frames proposed {int(np.median([row['hits'] for row in missed]))}, "
                   f"share with 48 or more frames proposed {100 * mean(row['hits'] >= 48 for row in missed):.1f}%, "
                   f"median best box overlap {np.median([row['best_iou'] for row in missed]):.2f}")
+            off = [row for row in rows if row['verdict'] == 'built, box off']
+            if off:
+                print(f"      built, box off: median overlap of the mesh box {np.median([row['best_iou'] for row in off]):.2f}, "
+                      f"of the fused point box {np.median([row['fused_iou'] for row in off]):.2f}, "
+                      f"fused box would match in {sum(row['fused_iou'] >= 0.25 for row in off)} of {len(off)}")
+            found = [row for row in rows if row['verdict'] == 'found']
+            if found:
+                print(f"      found objects: median overlap of the mesh box {np.median([row['best_iou'] for row in found]):.2f}, "
+                      f"of the fused point box {np.median([row['fused_iou'] for row in found]):.2f}")
             print(f"      labels given to all true objects: {dict(Counter(row['label'] for row in rows).most_common(12))}")
 
     print('\n[3] Matching totals and table.')
@@ -342,6 +385,13 @@ def report(results, detail):
                   f"{sum('table' in r['categories'] for r in part)} of {len(part)}, "
                   f"tracks dropped by the frame rule per scene {mean(sum(not t[2] and t[0] >= 12 for t in r.get('tracks', [])) for r in part):.1f}")
 
+    for split in ('dev', 'val'):
+        for r in results:
+            if r['scene'].startswith(split) and r.get('table') and r['table']['overlap'] < 0.25:
+                print(f"   table not matched in {r['scene']}: {r['table']}")
+    keys = sorted({k for r in results for k in r.get('seconds', {})})
+    if keys:
+        print('\n[3b] Mean seconds per stage: ' + ', '.join(f"{k} {mean(r['seconds'][k] for r in results if k in r.get('seconds', {})):.0f}" for k in keys))
     with_variants = [r for r in results if r.get('variants')]
     if any('repaired_solid' in r for r in results):
         print('\n[4] Does repair close every mesh? All splits.')

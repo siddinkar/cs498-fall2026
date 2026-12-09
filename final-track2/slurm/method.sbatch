@@ -5,19 +5,21 @@
 #SBATCH --time=01:30:00
 #SBATCH --output=slurm/%x_%A_%a.out
 
-# run the placement step on finished baseline scenes and score them, CPU only, submit from final-track2/
+# run a method that refines finished baseline scenes and score it, CPU only, submit from final-track2/
 # each task handles PER_JOB scenes, 10 by default
 # sbatch --array=0-2 slurm/method.sbatch dev     covers dev scenes 0 to 29
 # sbatch --array=0   slurm/method.sbatch val     covers val scenes 0 to 9
 # sbatch --array=0-1 slurm/method.sbatch test    covers test scenes 0 to 19
-# NAME picks the output folder under outputs/, placed by default
+# NAME picks the output folder under outputs/, solid by default
+# METHOD picks the predict function, methods.solid:predict by default
 
 set -eo pipefail
 cd "$SLURM_SUBMIT_DIR"
 source slurm/env.sh
 
 split="${1:?give a split: dev, val or test}"
-name="${NAME:-placed}"
+name="${NAME:-solid}"
+method="${METHOD:-methods.solid:predict}"
 per_job="${PER_JOB:-10}"
 case "$split" in
   dev) total=30 ;;
@@ -25,6 +27,9 @@ case "$split" in
   test) total=20 ;;
   *) echo "unknown split $split" >&2; exit 1 ;;
 esac
+
+# the repair step needs one package beyond the course environment
+python -c "import pymeshfix" 2>/dev/null || uv pip install "pymeshfix==0.18.1" "numpy==$(python -c 'import numpy; print(numpy.__version__)')"
 
 first=$((SLURM_ARRAY_TASK_ID * per_job))
 for ((index = first; index < first + per_job && index < total; index++)); do
@@ -39,7 +44,7 @@ for ((index = first; index < first + per_job && index < total; index++)); do
   fi
   echo "===== $scene  $(date '+%H:%M:%S') ====="
   if [[ ! -f "$manifest" ]]; then
-    python scripts/student/run_method.py --method methods.placement:predict \
+    python scripts/student/run_method.py --method "$method" \
       --scene "$scene" --output-root "outputs/$name" || { echo "METHOD_FAILED $scene"; continue; }
   fi
   # Test has no ground truth, so only Dev and Val are scored
