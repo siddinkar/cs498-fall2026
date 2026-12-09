@@ -2,7 +2,7 @@
 #SBATCH --job-name=t2_kaggle
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=48G
-#SBATCH --time=06:00:00
+#SBATCH --time=01:00:00
 #SBATCH --output=slurm/%x_%j.out
 
 # summarize Val or build the Test CSV for one method, submit from final-track2/

@@ -7,12 +7,11 @@ from methods.repair import close_textured
 STEPS = {'fragments': False, 'flatten': True, 'rest': True, 'duplicates': True, 'separate': False}
 
 
-def predict(scene):
-    """Accept RGBScene and return {instance_id: world-space Trimesh}."""
+def refine_folder(folder, scene_uid):
+    """Close and place the meshes of one finished pipeline run."""
     from baselines.mesh_output import load_textured_meshes
-    folder = placement.baseline_scene(scene.scene_uid)
     meshes = {entry['instance_id']: mesh for entry, mesh in load_textured_meshes(folder / 'evaluation/mesh_manifest.json')}
-    print(f'solid {scene.scene_uid}: {len(meshes)} baseline meshes')
+    print(f'solid {scene_uid}: {len(meshes)} meshes from {folder.parent.name}')
     closed = {}
     for key, mesh in meshes.items():
         try:
@@ -25,3 +24,8 @@ def predict(scene):
     refined, report = placement.refine(closed, records, points, steps=STEPS)
     print('  report      ' + json.dumps(report))
     return refined
+
+
+def predict(scene):
+    """Accept RGBScene and return {instance_id: world-space Trimesh}."""
+    return refine_folder(placement.baseline_scene(scene.scene_uid), scene.scene_uid)

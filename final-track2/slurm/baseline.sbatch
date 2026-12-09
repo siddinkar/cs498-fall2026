@@ -3,7 +3,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=48G
-#SBATCH --time=01:30:00
+#SBATCH --time=01:00:00
 #SBATCH --output=slurm/%x_%A_%a.out
 
 # baseline inference for a block of scenes per array task, submit from final-track2/

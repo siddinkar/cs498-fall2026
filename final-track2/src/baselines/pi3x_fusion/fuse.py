@@ -37,9 +37,16 @@ def bbox_iou(a, b):
 
 
 def score_match(candidate, track, settings):
-    known = candidate['family'] != 'unknown' and track['family'] != 'unknown'
+    # optional switches, all off by default: link by geometry alone and require a comparable size
+    label_free = bool(settings.get('label_free', False))
+    known = not label_free and candidate['family'] != 'unknown' and track['family'] != 'unknown'
     if known and candidate['family'] != track['family']:
         return -1.
+    gate = float(settings.get('size_ratio_gate', 0))
+    if gate and track.get('extents'):
+        ratio = float(np.max(candidate['bbox'][1] - candidate['bbox'][0])) / max(float(np.median(track['extents'])), 1e-6)
+        if ratio > gate or ratio < 1 / gate:
+            return -1.
     ca = np.mean(candidate['bbox'], axis=0)
     cb = np.mean(track['bbox'], axis=0)
     distance = np.linalg.norm(ca - cb)
@@ -52,7 +59,7 @@ def score_match(candidate, track, settings):
     overlap = float(np.isfinite(close).mean())
     iou = bbox_iou(candidate['bbox'], track['bbox'])
     if overlap < settings['association_overlap']:
-        if not (known and iou > .35 and distance < .035):
+        if not ((known or label_free) and iou > .35 and distance < .035):
             return -1.
     return overlap * .7 + iou * .2 + (.1 if known else 0)
 
@@ -65,6 +72,7 @@ def update_track(track, candidate, frame_index, voxel):
     track['bbox'] = np.stack([np.minimum(track['bbox'][0], candidate['bbox'][0]),
                               np.maximum(track['bbox'][1], candidate['bbox'][1])])
     track['frames'].add(frame_index)
+    track.setdefault('extents', []).append(float(np.max(candidate['bbox'][1] - candidate['bbox'][0])))
     track['labels'][candidate['label']] += 1
     if track['family'] == 'unknown' and candidate['family'] != 'unknown':
         track['family'] = candidate['family']
@@ -106,13 +114,17 @@ def associate_frames(observations, settings):
             a, b = root(i), root(j)
             if a == b or tracks[a]['frames'] & tracks[b]['frames']:
                 continue
-            if tracks[a]['family'] != tracks[b]['family']:
+            if not settings.get('label_free', False) and tracks[a]['family'] != tracks[b]['family']:
                 continue
             candidate = {'sample': tracks[b]['tree'].data, 'bbox': tracks[b]['bbox'],
                          'family': tracks[b]['family']}
+            box_merge = float(settings.get('merge_box_iou', 0))
             if score_match(candidate, tracks[a], settings) < .35:
-                continue
+                # optional: two tracks that never share a frame and occupy the same box are one object
+                if not (box_merge and bbox_iou(tracks[a]['bbox'], tracks[b]['bbox']) >= box_merge):
+                    continue
             parent[b] = a
+            tracks[a].setdefault('extents', []).extend(tracks[b].get('extents', []))
             tracks[a]['frames'].update(tracks[b]['frames'])
             tracks[a]['labels'].update(tracks[b]['labels'])
             tracks[a]['keys'].update(tracks[b]['keys'])

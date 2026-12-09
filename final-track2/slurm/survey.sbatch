@@ -2,7 +2,7 @@
 #SBATCH --job-name=t2_survey
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=48G
-#SBATCH --time=01:00:00
+#SBATCH --time=00:20:00
 #SBATCH --output=slurm/%x_%j.out
 
 # survey every finished scene of a method on CPU only, submit from final-track2/

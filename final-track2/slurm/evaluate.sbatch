@@ -2,7 +2,7 @@
 #SBATCH --job-name=t2_eval
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=32G
-#SBATCH --time=01:30:00
+#SBATCH --time=01:00:00
 #SBATCH --output=slurm/%x_%A_%a.out
 
 # score a block of finished Dev or Val scenes per array task on CPU only, submit from final-track2/
